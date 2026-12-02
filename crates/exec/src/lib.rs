@@ -5,3 +5,9 @@
 //! `palestre exec --listen <addr>`. The server holds no world: it forwards
 //! `SENSE`, `ACT` and `RAND` to the client as callbacks.
 #![forbid(unsafe_code)]
+
+mod frame;
+
+pub use frame::{
+    Frame, FrameError, MAX_CLIENT_LEN, MAX_SERVER_LEN, MessageType, read_frame, write_frame,
+};

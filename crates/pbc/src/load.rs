@@ -1,37 +1,30 @@
-//! Chargement d'un fichier `.pbc` (spec, annexe A).
-//!
-//! Chaque taille annoncée par l'en-tête est comparée à la vraie taille du fichier avant
-//! d'allouer quoi que ce soit (journal D-006).
+//! Chargement d'un fichier `.pbc`
 
 use std::cmp::Ordering;
 
 use crate::program::{LoadError, MAX_CODE_LEN, MAX_CONSTANTS, Program};
 
-/// Les 4 premiers octets d'un fichier `.pbc` : `"PBC1"`.
+/// Les 4 premiers octets du fichier.
 const MAGIC: [u8; 4] = *b"PBC1";
 /// Le seul octet de version accepté en v1.
 const VERSION: u8 = 0x01;
 /// Le seul octet de flags accepté en v1.
 const FLAGS: u8 = 0x00;
-/// Taille de l'en-tête : magic, version, flags et `const_count`.
+/// Taille de l'en-tête.
 const HEADER_LEN: usize = 8;
-/// Taille d'une constante : un `i64` en big-endian.
+/// Taille d'une constante.
 const CONSTANT_LEN: usize = 8;
-/// Taille du champ `code_len` : un `u32` en big-endian.
+/// Taille du champ `code_len`.
 const CODE_LEN_FIELD: usize = 4;
 
-/// Taille du plus gros fichier `.pbc` valide : 98 307 octets (A.1).
+/// Taille du plus gros fichier `.pbc` valide (A.1).
 pub const MAX_FILE_LEN: usize =
     HEADER_LEN + CONSTANT_LEN * MAX_CONSTANTS + CODE_LEN_FIELD + MAX_CODE_LEN;
 
-/// Transforme les octets d'un fichier `.pbc` en [`Program`] (A.1).
-///
-/// Si le fichier ne respecte pas A.1, renvoie une [`LoadError`] (la spec l'appelle
-/// `BadHeader`, A.2). Les champs sont lus dans l'ordre du fichier. S'il manque des
-/// octets pour lire un champ, l'erreur est [`LoadError::Truncated`]. Rien n'est alloué
-/// tant qu'on n'a pas vérifié que le fichier a exactement la bonne taille.
+/// Transforme les octets d'un fichier `.pbc` en [`Program`], ou renvoie une [`LoadError`].
+/// Rien n'est alloué avant d'avoir vérifié la taille du fichier.
 pub fn load(bytes: &[u8]) -> Result<Program, LoadError> {
-    // Les champs fixes de l'en-tête, aux positions du tableau A.1.
+    // Les champs de l'en-tête (A.1).
     if field::<4>(bytes, 0)? != MAGIC {
         return Err(LoadError::BadMagic);
     }
@@ -48,9 +41,7 @@ pub fn load(bytes: &[u8]) -> Result<Program, LoadError> {
         return Err(LoadError::TooManyConstants);
     }
 
-    // Avec les limites vérifiées au-dessus, ces calculs ne peuvent pas déborder, mais on
-    // les vérifie quand même. Un débordement voudrait dire un fichier plus grand que la
-    // mémoire : il est forcément tronqué.
+    // Calculs vérifiés : un débordement donne `Truncated`.
     let constants_len = const_count
         .checked_mul(CONSTANT_LEN)
         .ok_or(LoadError::Truncated)?;
@@ -68,15 +59,14 @@ pub fn load(bytes: &[u8]) -> Result<Program, LoadError> {
         .ok_or(LoadError::Truncated)?;
     let file_len = code_at.checked_add(code_len).ok_or(LoadError::Truncated)?;
 
-    // A.1 : le fichier doit faire exactement la taille annoncée par ses champs.
+    // A.1 : le fichier doit faire exactement la taille annoncée.
     match bytes.len().cmp(&file_len) {
         Ordering::Less => return Err(LoadError::Truncated),
         Ordering::Greater => return Err(LoadError::TrailingBytes),
         Ordering::Equal => {}
     }
 
-    // Toutes les tailles sont bonnes : on alloue maintenant, une seule fois, à la bonne
-    // taille.
+    // Les tailles sont bonnes : on peut allouer.
     let constant_bytes = bytes
         .get(HEADER_LEN..code_len_at)
         .ok_or(LoadError::Truncated)?;
@@ -92,8 +82,7 @@ pub fn load(bytes: &[u8]) -> Result<Program, LoadError> {
     Program::from_parts(constants, code)
 }
 
-/// Lit les `N` octets à partir de `start`, ou renvoie `Truncated` si le fichier s'arrête
-/// avant.
+/// Lit `N` octets à partir de `start`, ou renvoie `Truncated`.
 fn field<const N: usize>(bytes: &[u8], start: usize) -> Result<[u8; N], LoadError> {
     let end = start.checked_add(N).ok_or(LoadError::Truncated)?;
     let slice = bytes.get(start..end).ok_or(LoadError::Truncated)?;
@@ -104,7 +93,7 @@ fn field<const N: usize>(bytes: &[u8], start: usize) -> Result<[u8; N], LoadErro
 mod tests {
     use super::*;
 
-    /// Construit les octets d'un fichier `.pbc`, dans l'ordre de A.1.
+    /// Construit un fichier `.pbc`.
     fn file(constants: &[i64], code: &[u8]) -> Vec<u8> {
         let mut bytes = Vec::new();
         bytes.extend_from_slice(&MAGIC);
@@ -264,8 +253,7 @@ mod tests {
         assert_eq!(load(&bytes), Err(LoadError::Truncated));
     }
 
-    /// Les `program.pbc` des cas `header` du corpus, recopiés octet par octet, car le
-    /// corpus ne fait pas partie du dépôt.
+    /// Les cas `header` du corpus, recopiés ici car le corpus n'est pas dans le dépôt.
     #[test]
     fn refuses_the_corpus_header_cases() {
         // 001-header-bad-magic : "PBC2".

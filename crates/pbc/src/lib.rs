@@ -3,8 +3,7 @@
 //! - [`Program`]: a validated constant table and code section (SPEC annex A).
 //! - [`Instruction`] and [`decode_at`]: the instruction set and how bytes become
 //!   instructions (SPEC B.2 steps 1–3, B.3).
-//! - [`load()`] : transforme les octets d'un fichier `.pbc` en [`Program`], ou les
-//!   refuse avec une [`LoadError`] (spec A.1, A.2).
+//! - [`load()`] : charge un fichier `.pbc` en [`Program`].
 //!
 //! Depends on nothing else in the workspace.
 #![forbid(unsafe_code)]

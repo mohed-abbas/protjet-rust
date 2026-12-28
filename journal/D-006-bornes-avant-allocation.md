@@ -5,7 +5,8 @@
 | Id       | D-006                           |
 | Date     | 2026-12-02                      |
 | Auteurs  | Ilia                            |
-
+| Statut   | proposée                        |
+| Commits  | 36c508f                         |
 
 **Décision :** j'ai choisi l'option A. Mon chargeur calcule d'abord toutes les tailles annoncées par l'en-tête et
 les compare à la vraie taille du fichier. Il n'alloue qu'après, une seule fois, à la taille exacte. C'est aussi

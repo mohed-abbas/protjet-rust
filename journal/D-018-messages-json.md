@@ -6,7 +6,7 @@
 | Date     | 2026-12-28                      |
 | Auteurs  | Ilia                            |
 | Statut   | proposée                        |
-| Commits  | *à compléter au premier commit* |
+| Commits  | 55e654b                         |
 
 **Décision :** j'ai choisi l'option A : une structure Rust par message, lue et écrite par `serde`. Un champ inconnu
 est ignoré, et les valeurs qui ont leur propre code d'erreur restent lisibles, pour que le serveur réponde le bon code.

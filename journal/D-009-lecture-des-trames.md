@@ -5,6 +5,8 @@
 | Id       | D-009                           |
 | Date     | 2026-12-02                      |
 | Auteurs  | Ilia                            |
+| Statut   | proposée                        |
+| Commits  | 6e746af                         |
 
 **Décision :** j'ai choisi l'option D. Mon serveur lit l'en-tête de 5 octets, vérifie le type puis la longueur, et
 seulement ensuite réserve la place exacte de la charge utile, sans la remplir de zéros, avant de la lire. C'est la

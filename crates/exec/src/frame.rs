@@ -1,24 +1,16 @@
-//! Cadrage des trames du protocole (spec K.2).
-//!
-//! Une trame : 1 octet de type, 4 octets de longueur (`len`, big-endian), puis `len` octets
-//! de charge utile. La longueur est comparée à la borne du sens de la trame avant
-//! d'allouer quoi que ce soit (journal D-009).
+//! Lecture et écriture des trames du protocole
 
 use std::io::{self, Read, Write};
 
 use thiserror::Error;
 
-/// Borne de `len` pour une trame envoyée par le client : la taille du plus gros `.pbc`,
-/// `8 + 8 × 4095 + 4 + 65535` octets (K.2).
+/// Taille maximale d'une trame envoyée par le client (K.2).
 pub const MAX_CLIENT_LEN: u32 = 98_307;
 
-/// Borne de `len` pour une trame envoyée par le serveur : assez pour un `RESULT` complet
-/// en JSON (K.2).
+/// Taille maximale d'une trame envoyée par le serveur (K.2).
 pub const MAX_SERVER_LEN: u32 = 4_194_304;
 
-/// Le type d'une trame : son premier octet (K.3).
-///
-/// La valeur de chaque variante est l'octet envoyé sur le fil.
+/// Le type d'une trame. Chaque variante vaut l'octet envoyé (K.3).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(u8)]
 pub enum MessageType {
@@ -68,45 +60,44 @@ impl MessageType {
         Self::Error,
     ];
 
-    /// L'octet de ce type sur le fil.
+    /// L'octet de ce type.
     pub fn byte(self) -> u8 {
         self as u8
     }
 
-    /// Le type qui correspond à cet octet, ou `None` s'il est hors de `0x11..=0x1D`.
+    /// Le type de cet octet, ou `None` s'il est inconnu.
     pub fn from_byte(byte: u8) -> Option<Self> {
         Self::ALL.into_iter().find(|kind| kind.byte() == byte)
     }
 }
 
-/// Une trame complète : son type et sa charge utile.
+/// Une trame : son type et sa charge utile.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Frame {
     /// Le type de la trame.
     pub kind: MessageType,
-    /// La charge utile : du JSON, ou les octets bruts d'un `.pbc` pour `SUBMIT`.
+    /// La charge utile : du JSON, sauf pour `SUBMIT`.
     pub payload: Vec<u8>,
 }
 
 /// Pourquoi une trame n'a pas pu être lue.
 #[derive(Debug, Error)]
 pub enum FrameError {
-    /// L'autre côté a fermé la connexion entre deux trames : c'est une fin normale.
+    /// La connexion est fermée entre deux trames : fin normale.
     #[error("la connexion est fermée")]
     Closed,
-    /// La connexion s'est coupée au milieu d'une trame : on ferme sans envoyer d'`ERROR`
-    /// (K.8).
+    /// La connexion s'est coupée au milieu d'une trame.
     #[error("la connexion s'est coupée au milieu d'une trame")]
     Cut,
-    /// L'octet de type est hors de `0x11..=0x1D` : `bad_frame` (K.2).
+    /// Octet de type inconnu.
     #[error("type de trame inconnu : {0:#04x}")]
     UnknownType(u8),
-    /// `len` dépasse la borne du sens de la trame : `bad_frame` (K.2).
+    /// `len` dépasse la taille maximale.
     #[error("trame trop longue : {len} octets annoncés, {max} au plus")]
     TooLong {
-        /// La longueur annoncée par l'en-tête.
+        /// La longueur annoncée.
         len: u32,
-        /// La borne du sens de la trame.
+        /// La taille maximale.
         max: u32,
     },
     /// Une autre erreur de lecture.
@@ -115,21 +106,16 @@ pub enum FrameError {
 }
 
 impl FrameError {
-    /// Vrai si l'erreur se signale par `ERROR bad_frame` avant de fermer la connexion (K.8).
-    /// Les autres erreurs ferment la connexion sans rien envoyer.
+    /// Vrai si l'erreur doit être signalée par `ERROR bad_frame` (K.8).
     pub fn is_bad_frame(&self) -> bool {
         matches!(self, Self::UnknownType(_) | Self::TooLong { .. })
     }
 }
 
-/// Lit une trame complète sur `reader`.
-///
-/// `max_len` est la borne du sens de la trame : [`MAX_CLIENT_LEN`] quand le serveur lit un
-/// client, [`MAX_SERVER_LEN`] quand un client lit le serveur. On lit d'abord les 5 octets
-/// d'en-tête, puis on vérifie le type et la longueur. La charge utile n'est allouée et lue
-/// qu'après ces vérifications.
+/// Lit une trame. `max_len` vaut [`MAX_CLIENT_LEN`] ou [`MAX_SERVER_LEN`] selon qui l'envoie.
+/// Le type et la longueur sont vérifiés avant d'allouer la charge utile.
 pub fn read_frame(reader: &mut impl Read, max_len: u32) -> Result<Frame, FrameError> {
-    // Le premier octet seul : s'il n'arrive pas, la connexion a été fermée proprement.
+    // Pas de premier octet : la connexion est fermée proprement.
     let mut type_byte = [0u8; 1];
     loop {
         match reader.read(&mut type_byte) {
@@ -150,8 +136,7 @@ pub fn read_frame(reader: &mut impl Read, max_len: u32) -> Result<Frame, FrameEr
         return Err(FrameError::TooLong { len, max: max_len });
     }
 
-    // La longueur est sous la borne : on réserve la place exacte, sans la remplir de zéros,
-    // puis on lit au plus `len` octets.
+    // On réserve la place, puis on lit au plus `len` octets.
     let size = usize::try_from(len).map_err(|_| FrameError::TooLong { len, max: max_len })?;
     let mut payload = Vec::with_capacity(size);
     reader
@@ -159,18 +144,15 @@ pub fn read_frame(reader: &mut impl Read, max_len: u32) -> Result<Frame, FrameEr
         .take(u64::from(len))
         .read_to_end(&mut payload)
         .map_err(cut_or_io)?;
-    // Moins de `len` octets reçus : la connexion s'est coupée en pleine trame.
+    // Moins de `len` octets reçus : la trame est coupée.
     if payload.len() != size {
         return Err(FrameError::Cut);
     }
     Ok(Frame { kind, payload })
 }
 
-/// Écrit une trame sur `writer` : l'en-tête, la charge utile, puis vide le tampon.
-///
-/// La borne de taille n'est pas vérifiée ici : c'est à celui qui lit de la vérifier (K.2).
-/// Seule une charge utile de plus de `u32::MAX` octets est refusée, car sa longueur ne
-/// tient pas dans l'en-tête.
+/// Écrit une trame, puis vide le tampon.
+/// La taille maximale n'est pas vérifiée ici : c'est le lecteur qui la vérifie.
 pub fn write_frame(writer: &mut impl Write, kind: MessageType, payload: &[u8]) -> io::Result<()> {
     let len = u32::try_from(payload.len()).map_err(|_| {
         io::Error::new(
@@ -184,8 +166,7 @@ pub fn write_frame(writer: &mut impl Write, kind: MessageType, payload: &[u8]) -
     writer.flush()
 }
 
-/// Une fin de flux en pleine lecture veut dire que la connexion s'est coupée en pleine
-/// trame.
+/// Une fin de flux au milieu d'une trame donne `Cut`.
 fn cut_or_io(error: io::Error) -> FrameError {
     if error.kind() == io::ErrorKind::UnexpectedEof {
         FrameError::Cut
@@ -292,8 +273,7 @@ mod tests {
             (MAX_SERVER_LEN + 1, MAX_SERVER_LEN),
             (u32::MAX, MAX_CLIENT_LEN),
         ] {
-            // Seul l'en-tête est envoyé : si le code essayait de lire la charge utile,
-            // il obtiendrait `Cut`, pas `TooLong`.
+            // Seul l'en-tête est envoyé : la charge utile ne doit pas être lue.
             let mut reader = Cursor::new(header(0x13, len));
             let error = read_frame(&mut reader, max).unwrap_err();
             assert!(

@@ -6,7 +6,7 @@
 | Date     | 2026-12-28                      |
 | Auteurs  | Ilia                            |
 | Statut   | proposée                        |
-| Commits  | *à compléter au premier commit* |
+| Commits  | f4ea43b                         |
 
 **Décision :** j'ai choisi l'option B : chaque connexion acceptée est servie dans son propre fil d'exécution
 (`std::thread`), sans rien de partagé. Une connexion ne bloque jamais les autres.

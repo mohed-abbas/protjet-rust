@@ -6,7 +6,7 @@
 | Date     | 2026-12-28                      |
 | Auteurs  | Ilia                            |
 | Statut   | proposée                        |
-| Commits  | *à compléter au premier commit* |
+| Commits  | f4ea43b                         |
 
 **Décision :** j'ai choisi l'option A : chaque `SUBMIT` accepté reçoit le numéro suivant (`"1"`, `"2"`...), et la
 connexion garde ses programmes dans une simple liste de 16 places au plus. Les sessions disparaissent avec la

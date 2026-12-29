@@ -124,3 +124,16 @@ prévenir. Et un `budget` de `1.5` donne `bad_frame`, pas `bad_budget`.
 - Écrire un gros `RESULT` (~1 ms) ralentit le serveur : j'écris ce JSON à la main (ce ne sont que des nombres) et je
   garde `serde` pour la lecture.
 - La spec ajoute un message : j'ajoute une variante, et le compilateur me montre chaque endroit à compléter.
+
+## Complément du 2026-12-29 (relecture de la PR #5, murx) : objets seulement, budgets énormes
+
+L'option A ne change pas. L'assistant IA, en relisant la PR, a trouvé deux cas où `serde` ne suit pas la spec :
+
+- **Un tableau était accepté comme message.** `serde` sait remplir une structure depuis un tableau : `[5]` était lu
+  comme un `DREW`, `[]` comme un `RAND`. K.3 décrit des objets : tout le reste donne maintenant `bad_frame`.
+- **Un `budget` ou un `proto` trop grand pour un `i64` donnait `bad_frame`.** C'est un entier hors bornes, donc
+  `bad_budget` ou `bad_proto` (K.8). Il est ramené à `i64::MAX` ou `i64::MIN`, et le serveur le refuse avec le bon
+  code. `1.5` donne toujours `bad_frame`, comme décidé en section 3.
+
+Tests ajoutés, qui échouaient avant la correction : `refuses_a_payload_that_is_not_an_object` et
+`numbers_too_big_for_an_i64_stay_out_of_range`.

@@ -3,7 +3,7 @@
 use std::fmt;
 
 use serde::de::DeserializeOwned;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use thiserror::Error;
 use vm::{ActRecord, Action, Fault, Memory, SenseAnswer, TurnResult};
 
@@ -125,12 +125,37 @@ impl Message {
     }
 }
 
-/// Lit une charge utile JSON du type attendu.
+/// Lit une charge utile JSON du type attendu. Ce doit être un objet (K.3).
 fn json<T: DeserializeOwned>(kind: MessageType, payload: &[u8]) -> Result<T, BadPayload> {
+    // `serde` accepterait aussi un tableau : `[5]` pour `{"value":5}`.
+    let first = payload
+        .iter()
+        .find(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'));
+    if first != Some(&b'{') {
+        return Err(BadPayload {
+            kind,
+            reason: "la charge utile doit être un objet JSON".to_string(),
+        });
+    }
     serde_json::from_slice(payload).map_err(|error| BadPayload {
         kind,
         reason: error.to_string(),
     })
+}
+
+/// Lit un entier. S'il dépasse un `i64`, il devient `i64::MIN` ou `i64::MAX` : il reste
+/// hors bornes, et le serveur peut répondre `bad_budget` ou `bad_proto` (K.8).
+fn clamped_i64<'de, D: Deserializer<'de>>(deserializer: D) -> Result<i64, D::Error> {
+    let number = serde_json::Number::deserialize(deserializer)?;
+    if let Some(value) = number.as_i64() {
+        return Ok(value);
+    }
+    // `serde_json` lit un entier trop grand comme un `u64` ou un `f64`.
+    match number.as_f64() {
+        Some(value) if value >= i64::MAX as f64 => Ok(i64::MAX),
+        Some(value) if value <= i64::MIN as f64 => Ok(i64::MIN),
+        _ => Err(serde::de::Error::custom("un entier est attendu")),
+    }
 }
 
 /// Erreur : la charge utile est invalide (code `bad_frame`).
@@ -193,6 +218,7 @@ impl fmt::Display for SessionId {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Open {
     /// La version du protocole (seul `1` est accepté).
+    #[serde(deserialize_with = "clamped_i64")]
     pub proto: i64,
     /// Le nom du client, facultatif.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -231,6 +257,7 @@ pub struct Exec {
     /// La mémoire de départ. Sa taille est vérifiée par le serveur.
     pub mem: Vec<i64>,
     /// Le budget de gaz. Il est vérifié par le serveur.
+    #[serde(deserialize_with = "clamped_i64")]
     pub budget: i64,
 }
 
@@ -658,6 +685,54 @@ mod tests {
         for payload in ["", "{", r#"{"value":}"#, "[]", r#""text""#, "null", "42"] {
             let error = decode(MessageType::Drew, payload).unwrap_err();
             assert_eq!(error.kind, MessageType::Drew, "{payload}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_payload_that_is_not_an_object() {
+        // `serde` lit aussi une structure depuis un tableau : K.3 ne le permet pas.
+        for (kind, payload) in [
+            (MessageType::Open, "[1]"),
+            (MessageType::Exec, r#"["1",[],1000]"#),
+            (MessageType::Sensed, "[3]"),
+            (MessageType::Acted, "[true]"),
+            (MessageType::Rand, "[]"),
+            (MessageType::Drew, " [5]"),
+        ] {
+            assert!(decode(kind, payload).is_err(), "{kind:?} {payload}");
+        }
+        // Des espaces autour de l'objet restent permis.
+        assert_eq!(
+            decode(MessageType::Drew, " \t\r\n{\"value\":5}\n"),
+            Ok(Message::Drew(Drew { value: 5 }))
+        );
+    }
+
+    #[test]
+    fn numbers_too_big_for_an_i64_stay_out_of_range() {
+        // Lisibles, pour que le serveur réponde `bad_budget` ou `bad_proto`.
+        for (text, expected) in [
+            ("9223372036854775807", i64::MAX),
+            ("9223372036854775808", i64::MAX),
+            ("99999999999999999999", i64::MAX),
+            ("-99999999999999999999", i64::MIN),
+        ] {
+            let payload = format!(r#"{{"session":"1","mem":[],"budget":{text}}}"#);
+            let Ok(Message::Exec(exec)) = decode(MessageType::Exec, &payload) else {
+                panic!("EXEC illisible : {text}");
+            };
+            assert_eq!(exec.budget, expected, "{text}");
+
+            let payload = format!(r#"{{"proto":{text}}}"#);
+            let Ok(Message::Open(open)) = decode(MessageType::Open, &payload) else {
+                panic!("OPEN illisible : {text}");
+            };
+            assert_eq!(open.proto, expected, "{text}");
+        }
+        // Ce qui n'est pas un entier reste une charge utile invalide.
+        for text in ["1.5", "1000.0", r#""1000""#, "null", "[1000]"] {
+            let payload = format!(r#"{{"session":"1","mem":[],"budget":{text}}}"#);
+            assert!(decode(MessageType::Exec, &payload).is_err(), "{text}");
         }
     }
 

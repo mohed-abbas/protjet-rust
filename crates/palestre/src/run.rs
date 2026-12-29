@@ -43,7 +43,8 @@ pub struct RunArgs {
         allow_negative_numbers = true
     )]
     rand: i64,
-    /// Make the action fail. By default it succeeds.
+    /// Make the action fail. By default it succeeds, unless its argument makes it fail in
+    /// any world (E.4).
     #[arg(long)]
     act_fails: bool,
 }
@@ -160,12 +161,15 @@ impl Host for FixedHost {
     }
 
     fn act(&mut self, action: Action, arg: i64) -> Result<bool, Infallible> {
-        self.calls.push(Call::Act(ActRecord {
-            action,
-            arg,
-            ok: self.act_ok,
-        }));
-        Ok(self.act_ok)
+        // These fail in any world (E.4), so they never succeed here either.
+        let possible = match action {
+            Action::Move => (0..=3).contains(&arg),
+            Action::Take => true,
+            Action::Drop | Action::Eat => arg >= 0,
+        };
+        let ok = self.act_ok && possible;
+        self.calls.push(Call::Act(ActRecord { action, arg, ok }));
+        Ok(ok)
     }
 
     fn rand(&mut self) -> Result<i64, Infallible> {

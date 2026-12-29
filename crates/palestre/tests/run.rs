@@ -142,3 +142,25 @@ fn refuses_what_it_cannot_run_with_2() {
         assert_eq!(run(&path, &options).0, Some(2), "{options:?}");
     }
 }
+
+#[test]
+fn actions_that_always_fail_are_never_ok() {
+    // E.4: a direction outside 0..=3, and a negative amount, fail in any world.
+    for (k, arg, line) in [
+        (0, 4, "ACT MOVE 4 -> failed\n"),
+        (0, -1, "ACT MOVE -1 -> failed\n"),
+        (2, -1, "ACT DROP -1 -> failed\n"),
+        (3, -1, "ACT EAT -1 -> failed\n"),
+        (0, 3, "ACT MOVE 3 -> ok\n"),
+        (1, -1, "ACT TAKE -1 -> ok\n"),
+        (2, 0, "ACT DROP 0 -> ok\n"),
+    ] {
+        let path = program(
+            &format!("act_{k}_{arg}"),
+            &[I::PushI16(arg), I::Act(k), I::Halt],
+        );
+        let (code, stdout, _) = run(&path, &[]);
+        assert!(stdout.starts_with(line), "{stdout}");
+        assert_eq!(code, Some(0));
+    }
+}

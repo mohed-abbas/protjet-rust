@@ -151,7 +151,9 @@ pub fn read_frame(reader: &mut impl Read, max_len: u32) -> Result<Frame, FrameEr
     Ok(Frame { kind, payload })
 }
 
-/// Écrit une trame, puis vide le tampon.
+/// Écrit une trame en une seule écriture, puis vide le tampon.
+/// Avec deux écritures (en-tête, puis charge utile), TCP retient la seconde jusqu'à
+/// l'accusé de réception de la première : environ 40 ms par rappel (D-009).
 /// La taille maximale n'est pas vérifiée ici : c'est le lecteur qui la vérifie.
 pub fn write_frame(writer: &mut impl Write, kind: MessageType, payload: &[u8]) -> io::Result<()> {
     let len = u32::try_from(payload.len()).map_err(|_| {
@@ -160,9 +162,11 @@ pub fn write_frame(writer: &mut impl Write, kind: MessageType, payload: &[u8]) -
             "charge utile trop longue pour une trame",
         )
     })?;
-    let [a, b, c, d] = len.to_be_bytes();
-    writer.write_all(&[kind.byte(), a, b, c, d])?;
-    writer.write_all(payload)?;
+    let mut bytes = Vec::with_capacity(payload.len().saturating_add(5));
+    bytes.push(kind.byte());
+    bytes.extend_from_slice(&len.to_be_bytes());
+    bytes.extend_from_slice(payload);
+    writer.write_all(&bytes)?;
     writer.flush()
 }
 
@@ -225,6 +229,34 @@ mod tests {
         );
         let bytes = frame_bytes(MessageType::Submit, &[0xAB; 258]);
         assert_eq!(bytes[..5], [0x13, 0x00, 0x00, 0x01, 0x02]);
+    }
+
+    /// Un écrivain qui compte les appels à `write`.
+    #[derive(Default)]
+    struct CountsWrites {
+        writes: usize,
+        bytes: Vec<u8>,
+    }
+
+    impl Write for CountsWrites {
+        fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+            self.writes += 1;
+            self.bytes.extend_from_slice(buf);
+            Ok(buf.len())
+        }
+
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn a_frame_goes_out_in_a_single_write() {
+        // Deux écritures coûtent environ 40 ms par rappel sur TCP (D-009).
+        let mut writer = CountsWrites::default();
+        write_frame(&mut writer, MessageType::Sense, br#"{"k":7}"#).unwrap();
+        assert_eq!(writer.writes, 1);
+        assert_eq!(writer.bytes, b"\x16\x00\x00\x00\x07{\"k\":7}");
     }
 
     #[test]

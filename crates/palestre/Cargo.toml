@@ -10,6 +10,7 @@ publish.workspace = true
 pbc.workspace = true
 vm.workspace = true
 clap.workspace = true
+exec.workspace = true
 # Planned (journal/D-001): exec, arena. Added when the code first uses them; Cargo warns on unused dependencies.
 
 [lints]

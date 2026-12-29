@@ -13,11 +13,13 @@ publish = false
 # depends on them; Cargo warns on unused workspace dependencies.
 pbc = { path = "crates/pbc" }
 vm = { path = "crates/vm" }
+exec = { path = "crates/exec" }
 
 # External crates: only the ones allowed by the README §3.
 clap = { version = "4", features = ["derive"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+sha2 = "0.10"
 thiserror = "2"
 
 # Invariant 5 (no panic): these are denied in all non-test code.

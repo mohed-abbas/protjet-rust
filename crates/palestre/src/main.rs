@@ -38,7 +38,10 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match cli.command {
         Command::Exec { listen } => {
-            eprintln!("palestre exec --listen {listen}: not implemented yet");
+            // `listen` ne rend la main que si l'adresse est refusée.
+            if let Err(error) = exec::listen(&listen) {
+                eprintln!("palestre exec --listen {listen}: {error}");
+            }
         }
         Command::Run(args) => return run::run(args),
         Command::Match { first, second } => {

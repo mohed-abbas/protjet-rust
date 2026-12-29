@@ -159,3 +159,23 @@ coupe. Avec un serveur qui traite une connexion à la fois, c'est borné.
   mergé, je remplacerai `98_307` par `pbc::MAX_FILE_LEN`, pour que ce changement ne se fasse qu'à un endroit.
 - Si le fuzzing (D-016) trouve une entrée qui fait paniquer `read_frame`, ou qui la fait allouer plus que la borne :
   ce serait la preuve d'un trou dans ma vérification, et je revois la méthode.
+
+## Complément du 2026-12-29 (relecture de la PR #4, murx) : une trame, une écriture
+
+L'option D ne change pas : elle porte sur la lecture. La relecture a trouvé un défaut dans l'**écriture**.
+
+`write_frame` faisait deux `write_all` : l'en-tête, puis la charge utile. Sur un `TcpStream`, le second petit envoi
+attend l'accusé de réception du premier (algorithme de Nagle), et le client retarde cet accusé d'environ 40 ms.
+Nos mesures de la section 2 lisaient depuis la mémoire, sans réseau : elles ne pouvaient pas le montrer.
+
+| 100 allers-retours `RAND` sur TCP local | Temps    |
+|-----------------------------------------|----------|
+| deux écritures                          | 4 073 ms |
+| deux écritures, `set_nodelay(true)`     | 1,6 ms   |
+| une écriture (`BufWriter`)              | 1,1 ms   |
+
+L'assistant IA a trouvé ce défaut en relisant la PR, l'a mesuré, puis a proposé la correction : assembler la trame
+dans un tampon et l'écrire en une fois. `set_nodelay` marche aussi, mais chaque appelant devrait y penser (serveur,
+client de test). Le prix : une copie de la charge utile, 4 Mo au plus.
+
+Test ajouté, qui échouait avant la correction : `a_frame_goes_out_in_a_single_write`.

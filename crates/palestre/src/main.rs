@@ -1,6 +1,8 @@
 //! The `palestre` command-line tool.
 #![forbid(unsafe_code)]
 
+mod run;
+
 use std::path::PathBuf;
 use std::process::ExitCode;
 
@@ -21,11 +23,8 @@ enum Command {
         #[arg(long)]
         listen: String,
     },
-    /// Run one agent locally, for testing.
-    Run {
-        /// The `.pbc` file to run.
-        program: PathBuf,
-    },
+    /// Run one turn of an agent locally, with fixed answers to its callbacks.
+    Run(run::RunArgs),
     /// Play a match between two agents (SPEC annex E).
     Match {
         /// The first agent's `.pbc` file.
@@ -41,9 +40,7 @@ fn main() -> ExitCode {
         Command::Exec { listen } => {
             eprintln!("palestre exec --listen {listen}: not implemented yet");
         }
-        Command::Run { program } => {
-            eprintln!("palestre run {}: not implemented yet", program.display());
-        }
+        Command::Run(args) => return run::run(args),
         Command::Match { first, second } => {
             eprintln!(
                 "palestre match {} {}: not implemented yet",

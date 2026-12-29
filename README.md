@@ -21,5 +21,6 @@ cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
+cargo run -p palestre -- run agent.pbc --budget 1000 --mem 3=42 --sense 5=1
 cargo run -p palestre -- exec --listen 127.0.0.1:9000
 ```

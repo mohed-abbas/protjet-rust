@@ -8,7 +8,10 @@ publish.workspace = true
 
 [dependencies]
 # Planned (journal/D-001): pbc, vm. Added when the code first uses them; Cargo warns on unused dependencies.
+serde.workspace = true
+serde_json.workspace = true
 thiserror.workspace = true
+vm.workspace = true
 
 [lints]
 workspace = true

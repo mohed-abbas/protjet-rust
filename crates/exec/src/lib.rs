@@ -7,7 +7,12 @@
 #![forbid(unsafe_code)]
 
 mod frame;
+mod message;
 
 pub use frame::{
     Frame, FrameError, MAX_CLIENT_LEN, MAX_SERVER_LEN, MessageType, read_frame, write_frame,
+};
+pub use message::{
+    Act, Acted, BadPayload, BadSessionId, Drew, ErrorCode, ErrorMessage, Exec, ExecResult, Message,
+    Open, Ready, Sense, Session, SessionId,
 };

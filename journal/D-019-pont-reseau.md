@@ -6,7 +6,7 @@
 | Date     | 2026-12-29                      |
 | Auteurs  | murx                            |
 | Statut   | proposée                        |
-| Commits  | *à compléter au premier commit* |
+| Commits  | 412da9d                         |
 
 ## 1. Contexte
 

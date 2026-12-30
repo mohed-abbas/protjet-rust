@@ -6,7 +6,7 @@
 | Date     | 2026-12-30                      |
 | Auteurs  | murx                            |
 | Statut   | proposée                        |
-| Commits  | *à compléter au premier commit* |
+| Commits  | e745178                         |
 
 Cette fiche couvre aussi le bonus « Arène complète » (README §6).
 

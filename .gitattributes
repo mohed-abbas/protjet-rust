@@ -1,0 +1,4 @@
+# Same bytes on every system: bash refuses a script with Windows line endings.
+*.sh text eol=lf
+*.map text eol=lf
+*.pbc binary

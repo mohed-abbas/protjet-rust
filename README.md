@@ -12,15 +12,20 @@ The specification is in `palestre-spec/` (see `SPECIFICATIONS.md` for a summary)
 | `crates/exec` | Remote execution server (annex K) |
 | `crates/arena` | Local world and match loop (annex E) |
 | `crates/palestre` | The `palestre` binary |
+| `agents/` | Sample agents; their sources are in `crates/arena/tests/agents.rs` |
+| `scripts/demo.sh` | Runs all the tests, then the demo match |
 | `journal/` | Architecture decision records (`D-NNN-*.md`) |
 
 ## Commands
 
 ```bash
+scripts/demo.sh   # all the tests, then the demo match
+
 cargo build --workspace
 cargo test --workspace
 cargo clippy --workspace --all-targets -- -D warnings
 cargo fmt --all --check
 cargo run -p palestre -- run agent.pbc --budget 1000 --mem 3=42 --sense 5=1
+cargo run -p palestre -- match agents/idler.pbc agents/harvester.pbc --energy 30 --board-every 10
 cargo run -p palestre -- exec --listen 127.0.0.1:9000
 ```

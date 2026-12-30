@@ -1,9 +1,10 @@
 //! The `palestre` command-line tool.
 #![forbid(unsafe_code)]
 
+mod common;
+mod play;
 mod run;
 
-use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::{Parser, Subcommand};
@@ -26,12 +27,7 @@ enum Command {
     /// Run one turn of an agent locally, with fixed answers to its callbacks.
     Run(run::RunArgs),
     /// Play a match between two agents (SPEC annex E).
-    Match {
-        /// The first agent's `.pbc` file.
-        first: PathBuf,
-        /// The second agent's `.pbc` file.
-        second: PathBuf,
-    },
+    Match(play::MatchArgs),
 }
 
 fn main() -> ExitCode {
@@ -44,13 +40,7 @@ fn main() -> ExitCode {
             }
         }
         Command::Run(args) => return run::run(args),
-        Command::Match { first, second } => {
-            eprintln!(
-                "palestre match {} {}: not implemented yet",
-                first.display(),
-                second.display()
-            );
-        }
+        Command::Match(args) => return play::run(&args),
     }
     eprintln!("(spec {})", pbc::SPEC_VERSION);
     ExitCode::FAILURE

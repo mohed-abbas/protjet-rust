@@ -6,20 +6,16 @@
 use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::fmt::{self, Write as _};
-use std::fs::File;
-use std::io::{self, Read, Write as _};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::process::ExitCode;
 
 use clap::Args;
 use vm::{ActRecord, Action, Fault, Host, MEMORY_CELLS, Memory, SenseAnswer, TurnResult, run_turn};
 
+use crate::common::{load_program, print};
+
 /// The last sensor of E.3. Any other number is `BadSensor`.
 const LAST_SENSOR: u8 = 13;
-
-/// The exit code when the turn could not run at all. The same as clap's usage errors, so
-/// that `1` always means "the turn ran and faulted".
-const COULD_NOT_RUN: u8 = 2;
 
 #[derive(Args)]
 pub struct RunArgs {
@@ -52,23 +48,9 @@ pub struct RunArgs {
 /// Runs the command. Exits with 0 if the turn reached `HALT`, 1 if it faulted, 2 if it
 /// could not run (unreadable file, or a program the loader refuses).
 pub fn run(args: RunArgs) -> ExitCode {
-    let bytes = match read_program(&args.program) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            eprintln!("cannot read {}: {error}", args.program.display());
-            return ExitCode::from(COULD_NOT_RUN);
-        }
-    };
-    let program = match pbc::load(&bytes) {
+    let program = match load_program(&args.program) {
         Ok(program) => program,
-        Err(error) => {
-            eprintln!(
-                "{}: {}: {error}",
-                args.program.display(),
-                pbc::LoadError::FAULT_NAME
-            );
-            return ExitCode::from(COULD_NOT_RUN);
-        }
+        Err(code) => return code,
     };
 
     let mut mem: Memory = [0; MEMORY_CELLS];
@@ -92,29 +74,14 @@ pub fn run(args: RunArgs) -> ExitCode {
         turn: &turn,
         mem: &mem,
     };
-    // Not `println!`, which panics when the reader goes away (`palestre run … | head`).
-    if let Err(error) = io::stdout().write_all(report.to_string().as_bytes()) {
-        if error.kind() != io::ErrorKind::BrokenPipe {
-            eprintln!("cannot write the report: {error}");
-            return ExitCode::from(COULD_NOT_RUN);
-        }
+    if let Err(code) = print(&report.to_string()) {
+        return code;
     }
     if turn.fault.is_some() {
         ExitCode::FAILURE
     } else {
         ExitCode::SUCCESS
     }
-}
-
-/// Reads at most one byte more than the largest valid file: enough for the loader to
-/// refuse a longer one, without reading it whole.
-fn read_program(path: &Path) -> io::Result<Vec<u8>> {
-    let limit = u64::try_from(pbc::MAX_FILE_LEN)
-        .unwrap_or(u64::MAX)
-        .saturating_add(1);
-    let mut bytes = Vec::new();
-    File::open(path)?.take(limit).read_to_end(&mut bytes)?;
-    Ok(bytes)
 }
 
 /// Parses `N=VALUE`, with `N` a cell or sensor number.

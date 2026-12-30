@@ -9,11 +9,11 @@ rust-version = "1.85"
 publish = false
 
 [workspace.dependencies]
-# Internal crates. Add vm, exec and arena here (path = "crates/<name>") once a crate
-# depends on them; Cargo warns on unused workspace dependencies.
+# Internal crates that another crate depends on; Cargo warns on unused ones.
 pbc = { path = "crates/pbc" }
 vm = { path = "crates/vm" }
 exec = { path = "crates/exec" }
+arena = { path = "crates/arena" }
 
 # External crates: only the ones allowed by the README §3.
 clap = { version = "4", features = ["derive"] }

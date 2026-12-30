@@ -7,7 +7,9 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
-# Planned (journal/D-001): pbc, vm. Added when the code first uses them; Cargo warns on unused dependencies.
+pbc.workspace = true
+thiserror.workspace = true
+vm.workspace = true
 
 [lints]
 workspace = true

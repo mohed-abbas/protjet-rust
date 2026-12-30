@@ -1,14 +1,14 @@
 //! The sources of the agents in `agents/`, and matches between them (journal D-012).
 //!
 //! After changing an agent, write its `.pbc` file again with:
-//! `cargo test -p arena --test agents -- --ignored write_agents`
+//! `WRITE_AGENTS=1 cargo test -p arena --test agents`
 
 // Test code (README §3), but clippy.toml only exempts `#[test]` functions, not helpers.
 #![allow(clippy::unwrap_used, clippy::panic)]
 
 use std::path::{Path, PathBuf};
 
-use arena::{Map, Match, Outcome, Settings};
+use arena::{Map, Match, Outcome, Position, Settings};
 use pbc::{Instruction as I, Program, encode_all};
 use vm::{Action, verify};
 
@@ -176,16 +176,12 @@ fn path(name: &str) -> PathBuf {
 }
 
 #[test]
-#[ignore = "writes the files in agents/"]
-fn write_agents() {
-    for (name, bytes) in agents() {
-        std::fs::write(path(name), bytes).unwrap();
-    }
-}
-
-#[test]
 fn the_files_match_their_sources() {
+    let write = std::env::var_os("WRITE_AGENTS").is_some();
     for (name, bytes) in agents() {
+        if write {
+            std::fs::write(path(name), &bytes).unwrap();
+        }
         assert_eq!(std::fs::read(path(name)).unwrap(), bytes, "{name}");
     }
 }
@@ -205,6 +201,7 @@ fn game(programs: [Vec<u8>; 2], settings: Settings) -> Match {
 
 #[test]
 fn the_harvester_beats_the_idler_for_every_seed() {
+    let mut endings = std::collections::BTreeSet::new();
     for seed in 0..100 {
         let settings = Settings {
             seed,
@@ -226,7 +223,11 @@ fn the_harvester_beats_the_idler_for_every_seed() {
         assert_eq!(game.turn(), 100);
         assert_eq!(game.outcome(), Some(Outcome::Winner(1)));
         assert!(harvested, "seed {seed}");
+        let harvester = &game.agents()[1];
+        let Position { x, y } = harvester.position;
+        endings.insert((x, y, harvester.energy, harvester.carried));
     }
+    assert!(endings.len() > 50, "the seeds must give different matches");
 }
 
 #[test]

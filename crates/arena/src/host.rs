@@ -50,7 +50,7 @@ impl ArenaHost<'_> {
         match target {
             Some(target) if self.world.is_open(target) && !self.occupied(target) => {
                 self.me.position = target;
-                self.me.energy = self.me.energy.saturating_sub(1);
+                self.me.energy = self.me.energy.wrapping_sub(1);
                 true
             }
             _ => false,
@@ -113,8 +113,8 @@ impl Host for ArenaHost<'_> {
             },
             Action::Eat => match self.unload(arg) {
                 Some(eaten) => {
-                    let gained = self.settings.eat_rate.saturating_mul(eaten);
-                    self.me.energy = self.me.energy.saturating_add(gained);
+                    let gained = self.settings.eat_rate.wrapping_mul(eaten);
+                    self.me.energy = self.me.energy.wrapping_add(gained);
                     true
                 }
                 None => false,
@@ -325,6 +325,16 @@ mod tests {
             assert!(scene.act(Action::Drop, arg));
             assert_eq!((scene.me.carried, scene.sense(4)), (carried, here));
         }
+    }
+
+    #[test]
+    fn energy_wraps_around() {
+        // Section 0: all arithmetic wraps. Only extreme settings can show it.
+        let mut scene = Scene::new("A.B");
+        scene.me.carried = 1;
+        scene.settings.eat_rate = i64::MAX;
+        assert!(scene.act(Action::Eat, 1));
+        assert_eq!(scene.me.energy, i64::MIN + 19);
     }
 
     #[test]

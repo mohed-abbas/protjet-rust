@@ -50,8 +50,15 @@ Ce qu'il a dû corriger : son premier test exigeait que `harvester` porte encore
 certaines graines : il mange tout et gagne grâce à son énergie, ce que E.5 permet. Le test vérifie maintenant qu'il a
 ramassé quelque chose et qu'il gagne.
 
-Vérifié : les deux agents passent notre vérificateur statique (D-014). Sur 100 graines, `harvester` bat toujours `idler`,
-sans faute et sans action ratée.
+Vérifié : les deux agents passent notre vérificateur statique (D-014). Sur les graines 0 à 99, avec l'énergie par défaut
+(100), `harvester` bat toujours `idler`, sans faute et sans action ratée. Avec moins d'énergie, ce n'est plus garanti :
+avec `--energy 30` et la graine 59, il trouve trop peu de ressources et meurt au tour 27, avant `idler`. Avec
+`--eat-rate 2` ou moins, il ne gagne jamais (graines 0 à 99) : il mange toutes ses ressources pour presque rien.
+
+Limite connue : devant un obstacle, il tourne toujours dans le même sens. Dans un petit recoin, il peut donc refaire
+longtemps les mêmes pas avant qu'un tirage l'en sorte.
+
+> *À compléter par l'équipe : ce qui nous a convaincus de garder cette proposition.*
 
 ## 4. Ce que nous avons décidé, et pourquoi
 

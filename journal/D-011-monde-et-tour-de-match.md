@@ -8,8 +8,6 @@
 | Statut   | proposée                        |
 | Commits  | e745178                         |
 
-Cette fiche couvre aussi le bonus « Arène complète » (README §6).
-
 ## 1. Contexte
 
 Le MVP demande un match entre deux agents `.pbc`. L'annexe E fixe les règles : l'ordre des agents et l'annulation d'un
@@ -27,7 +25,8 @@ L'état (plateau, deux agents, générateur aléatoire) est copié avant le tour
 faute, la copie devient l'état ; avec une faute, elle est jetée.
 
 - Rien à restaurer, donc rien à oublier : un champ ajouté plus tard à l'état est annulé lui aussi.
-- Une copie par agent et par tour, même quand il n'y a pas de faute.
+- Une copie par agent et par tour, même quand il n'y a pas de faute. Elle alloue, mais avant le tour : la boucle
+  d'exécution du moteur n'alloue toujours pas (D-008).
 
 ### Option B — Un journal des changements
 
@@ -55,21 +54,33 @@ Ce qu'il a décidé là où la spec laisse le choix :
 - **l'énergie de départ** vaut 100, réglable avec `--energy` ;
 - **les identifiants** sont 0 et 1, comme dans les réponses à `SENSE 6` du corpus ;
 - **`RAND`** vient d'un SplitMix64 écrit à la main (10 lignes), avec une graine `--seed`. La crate `rand` est permise,
-  mais ses générateurs peuvent changer d'une version à l'autre, et la même graine doit toujours rejouer le même match ;
+  mais seulement pour les tests et la génération de cartes (README §3), et ses générateurs peuvent changer d'une version
+  à l'autre : la même graine doit toujours rejouer le même match ;
 - **le générateur fait partie de l'état**, donc une faute annule aussi ses tirages : E.2 donne la liste de ce qui n'est
-  pas restauré, et l'aléa n'y est pas ;
+  pas restauré, et l'aléa n'y est pas. Conséquence : un agent qui faute à cause d'un tirage retire le même nombre au tour
+  suivant, et peut fauter ainsi jusqu'à ce que l'autre agent tire à son tour ;
+- **l'énergie déborde en s'enveloppant**, comme toute l'arithmétique de la spec (section 0). Seuls des réglages extrêmes
+  le montrent ;
 - **`TAKE` sur une case vide réussit** et ramasse 0 : E.4 ne lui donne aucun cas d'échec.
 
 Vérifié :
 
 - chaque capteur, chaque action (succès et échec), la mort, les trois règles de départage ;
-- 500 matchs entre programmes aléatoires : un tour fautif ne change que l'énergie, les ressources ne se créent jamais,
-  deux agents vivants ne sont jamais sur la même case, et le même match rejoué donne exactement les mêmes tours ;
-- 1 500 matchs sur des cartes aléatoires, dont le rapport a été rejoué par un script Python qui applique lui-même E.2,
-  E.4 et E.5 : aucune différence. Les agents de ces matchs ne font ni faute ni `DROP`, couverts par les tests seulement.
-  Ce script n'est pas dans le dépôt.
+- 1 200 matchs entre programmes aléatoires, dans `cargo test` : un tour fautif ne change que l'énergie (et l'agent meurt
+  si elle est épuisée), les ressources ne se créent jamais, deux agents vivants ne sont jamais sur la même case, et le
+  même match rejoué donne exactement les mêmes tours ;
+- plus de 42 000 matchs comparés à trois modèles Python écrits séparément d'après la spec, fautes et `DROP` compris :
+  aucune différence. Ces modèles reprennent notre choix sur `RAND`, et ils ne sont pas dans le dépôt.
 
-Mesuré : un match complet de 500 tours entre deux agents `harvester` prend environ 2 ms, copies comprises.
+Ce qui a été corrigé après relecture : la première version du test sur les programmes aléatoires passait, mais ne
+prouvait presque rien. Chaque programme refaisait la même action à chaque tour, donc aucun agent ne finissait un tour avec
+des ressources. Le test compte maintenant les cas rencontrés (`MOVE`, `TAKE`, `DROP`, `EAT`, faute après une action, mort
+avec des ressources, agents voisins) et échoue si l'un d'eux est trop rare.
+
+Mesuré : `palestre match agents/harvester.pbc agents/harvester.pbc --energy 2000 --quiet`, compilé avec `--release`, joue
+ses 500 tours en environ 2 ms, copies et démarrage compris.
+
+> *À compléter par l'équipe : ce qui nous a convaincus de garder cette proposition.*
 
 ## 4. Ce que nous avons décidé, et pourquoi
 
@@ -83,3 +94,4 @@ Option A. L'annulation est correcte par construction, et la copie ne coûte pres
 
 - Si on joue des tournois sur de très grandes cartes et que la copie domine le temps de calcul : on passerait à B.
 - Si un autre groupe ne restaure pas l'aléa après une faute : nos matchs divergeraient, et il faudrait demander au prof.
+- Si des agents restent bloqués sur le même tirage fautif dans de vrais matchs : on sortirait l'aléa de l'état copié.

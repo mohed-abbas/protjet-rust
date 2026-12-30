@@ -3,19 +3,23 @@
 //! The same command always prints the same match: `RAND` comes from the seed.
 
 use std::fmt::{self, Write as _};
-use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use arena::{Agent, AgentTurn, Cell, Map, Match, Outcome, Position, Settings};
+use arena::{Agent, AgentTurn, Cell, Map, MapError, Match, Outcome, Position, Settings};
 use clap::Args;
 use vm::Fault;
 
-use crate::common::{COULD_NOT_RUN, load_program, print};
+use crate::common::{fail, load_program, print, read_up_to};
 
 /// What the agents are called on the map and in the report, in the order of their ids.
 const NAMES: [char; 2] = ['A', 'B'];
 
+/// The most bytes read from a map file: far more than a valid map has, even with spaces
+/// after it.
+const MAX_MAP_LEN: usize = 65_536;
+
+/// The arguments of `palestre match`.
 #[derive(Args)]
 pub struct MatchArgs {
     /// The `.pbc` file of agent A (id 0), which plays first.
@@ -33,15 +37,16 @@ pub struct MatchArgs {
     #[arg(long, default_value_t = 1000, value_parser = clap::value_parser!(u16).range(1..))]
     budget: u16,
     /// The energy of each agent at the start.
-    #[arg(long, default_value_t = 100, value_parser = clap::value_parser!(i64).range(1..))]
+    #[arg(long, default_value_t = 100, allow_negative_numbers = true, value_parser = clap::value_parser!(i64).range(1..))]
     energy: i64,
     /// The energy gained per resource eaten.
-    #[arg(long, default_value_t = 10, value_parser = clap::value_parser!(i64).range(0..))]
+    #[arg(long, default_value_t = 10, allow_negative_numbers = true, value_parser = clap::value_parser!(i64).range(0..))]
     eat_rate: i64,
     /// The seed of RAND.
     #[arg(long, default_value_t = 0)]
     seed: u64,
-    /// Draw the board every N turns, as well as at the start and at the end.
+    /// Draw the board every N turns, as well as at the start and at the end. `+` is a cell
+    /// with more than 9 resources. A living agent hides the resources it stands on.
     #[arg(long, value_name = "N", value_parser = clap::value_parser!(u32).range(1..))]
     board_every: Option<u32>,
     /// Print only the start and the end of the match, not every turn.
@@ -67,18 +72,26 @@ fn play(args: &MatchArgs) -> Result<(), ExitCode> {
         energy: args.energy,
         seed: args.seed,
     };
-    let mut game = Match::new(load_map(args)?, programs, settings);
+    let (map_name, map) = load_map(args.map.as_deref())?;
+    let mut game = Match::new(map, programs, settings);
 
-    print(&format!(
-        "A: {}\nB: {}\nat most {} turns, {} gas per turn, {} energy, seed {}\n\n{}\n",
+    // Everything needed to play the same match again.
+    let start = format!(
+        "A: {}\nB: {}\nmap: {map_name}\n\
+         at most {} turns, {} gas per turn, {} energy, eat rate {}, seed {}, spec {}\n\n{}\n",
         args.first.display(),
         args.second.display(),
         args.turns,
         args.budget,
         args.energy,
+        args.eat_rate,
         args.seed,
+        pbc::SPEC_VERSION,
         Board(&game),
-    ))?;
+    );
+    if !print(&start)? {
+        return Ok(());
+    }
 
     let mut gas = [0_u64; 2];
     let outcome = loop {
@@ -105,28 +118,31 @@ fn play(args: &MatchArgs) -> Result<(), ExitCode> {
         if due && game.outcome().is_none() {
             let _ = writeln!(report, "\n{}", Board(&game));
         }
-        if !args.quiet {
-            print(&report)?;
+        // Without a reader, there is no reason to play the rest of the match.
+        if !args.quiet && !print(&report)? {
+            return Ok(());
         }
     };
-    print(&summary(&game, gas, outcome))
+    print(&summary(&game, gas, outcome))?;
+    Ok(())
 }
 
-fn load_map(args: &MatchArgs) -> Result<Map, ExitCode> {
-    let (name, text) = match &args.map {
-        None => ("demo map".to_string(), Map::DEMO.to_string()),
-        Some(path) => {
-            let text = fs::read_to_string(path).map_err(|error| {
-                eprintln!("cannot read {}: {error}", path.display());
-                ExitCode::from(COULD_NOT_RUN)
-            })?;
-            (path.display().to_string(), text)
-        }
+/// The map at `path`, or the demo map, with its name for the report.
+fn load_map(path: Option<&Path>) -> Result<(String, Map), ExitCode> {
+    let Some(path) = path else {
+        let map = Map::parse(Map::DEMO).map_err(|error| fail(format_args!("demo map: {error}")))?;
+        return Ok(("the demo map".to_string(), map));
     };
-    Map::parse(&text).map_err(|error| {
-        eprintln!("{name}: {error}");
-        ExitCode::from(COULD_NOT_RUN)
-    })
+    let name = path.display().to_string();
+    let bytes = read_up_to(path, MAX_MAP_LEN)
+        .map_err(|error| fail(format_args!("cannot read {name}: {error}")))?;
+    if bytes.len() > MAX_MAP_LEN {
+        return Err(fail(format_args!("{name}: {}", MapError::TooLarge)));
+    }
+    let text = String::from_utf8(bytes)
+        .map_err(|_| fail(format_args!("cannot read {name}: it is not UTF-8 text")))?;
+    let map = Map::parse(&text).map_err(|error| fail(format_args!("{name}: {error}")))?;
+    Ok((name, map))
 }
 
 /// The end of the report: the last board, both agents and the winner.
@@ -159,7 +175,7 @@ struct Line<'a>(u32, char, &'a AgentTurn, &'a Agent);
 
 impl fmt::Display for Line<'_> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let Self(turn, name, AgentTurn { result, .. }, agent) = self;
+        let Self(turn, name, AgentTurn { result, died, .. }, agent) = self;
         let action = match &result.act {
             Some(act) => {
                 let outcome = if act.ok { "ok" } else { "failed" };
@@ -179,8 +195,10 @@ impl fmt::Display for Line<'_> {
         if let Some(fault) = result.fault {
             write!(f, " | {}, turn undone", Fault::as_str(fault))?;
         }
-        if !agent.alive {
-            write!(f, " | dies")?;
+        match died {
+            Some(0) => write!(f, " | dies")?,
+            Some(dropped) => write!(f, " | dies, drops {dropped}")?,
+            None => {}
         }
         Ok(())
     }

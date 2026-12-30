@@ -130,16 +130,16 @@ fn to_i64(length: usize) -> i64 {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Map {
     /// The board.
-    pub world: World,
-    /// The starting cells of agents 0 (`A`) and 1 (`B`).
-    pub starts: [Position; 2],
+    pub(crate) world: World,
+    /// The starting cells of agents 0 (`A`) and 1 (`B`): two different open cells.
+    pub(crate) starts: [Position; 2],
 }
 
 /// Why a map was refused. Lines are numbered from 1.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
 pub enum MapError {
-    /// No line at all.
-    #[error("the map is empty")]
+    /// Nothing on the first line.
+    #[error("the map is empty, or its first line is")]
     Empty,
     /// More than [`MAX_SIDE`] rows or columns.
     #[error("the map is larger than {MAX_SIDE} by {MAX_SIDE}")]
@@ -279,7 +279,16 @@ mod tests {
         ] {
             assert_eq!(Map::parse(text), Err(error), "{text:?}");
         }
-        assert!(Map::parse(wide.trim_end_matches('.')).is_ok());
+    }
+
+    #[test]
+    fn accepts_the_largest_map() {
+        let row = ".".repeat(MAX_SIDE);
+        let mut rows = vec![row.as_str(); MAX_SIDE];
+        let first = format!("AB{}", ".".repeat(MAX_SIDE - 2));
+        rows[0] = &first;
+        let world = Map::parse(&rows.join("\n")).unwrap().world;
+        assert_eq!((world.x_max(), world.y_max()), (63, 63));
     }
 
     #[test]

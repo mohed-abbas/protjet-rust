@@ -182,6 +182,11 @@ impl SessionId {
     pub fn as_str(&self) -> &str {
         &self.0
     }
+
+    /// L'identifiant d'un numéro, en décimal : des chiffres, donc toujours valide.
+    pub(crate) fn from_number(number: usize) -> Self {
+        Self(number.to_string())
+    }
 }
 
 /// Erreur : identifiant de session invalide.

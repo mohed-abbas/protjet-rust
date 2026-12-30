@@ -9,6 +9,8 @@
 mod frame;
 mod message;
 mod remote_host;
+mod server;
+mod session;
 
 pub use frame::{
     Frame, FrameError, MAX_CLIENT_LEN, MAX_SERVER_LEN, MessageType, read_frame, write_frame,
@@ -18,3 +20,5 @@ pub use message::{
     Open, Ready, Sense, Session, SessionId,
 };
 pub use remote_host::{HostError, RemoteHost};
+pub use server::{BinaryLink, Link, PROTO, SPEC_NAME, Stop, listen, serve, serve_all};
+pub use session::{SESSIONS_MAX, Sessions};

@@ -14,6 +14,7 @@ publish = false
 pbc = { path = "crates/pbc" }
 vm = { path = "crates/vm" }
 exec = { path = "crates/exec" }
+arena = { path = "crates/arena" }
 
 # External crates: only the ones allowed by the README §3.
 clap = { version = "4", features = ["derive"] }

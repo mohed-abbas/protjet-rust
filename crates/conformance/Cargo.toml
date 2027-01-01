@@ -1,0 +1,17 @@
+[package]
+name = "conformance"
+description = "Replays the public test corpus against the engine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+pbc.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+vm.workspace = true
+
+[lints]
+workspace = true

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Runs all the tests, then the demo match: `idler` (A) against `harvester` (B).
-# Works without network once the dependencies are downloaded.
+# Works without network once the dependencies and the public corpus are downloaded.
 set -euo pipefail
 CDPATH='' cd -- "$(dirname -- "$0")/.."
 
@@ -10,8 +10,15 @@ demo() {
         match agents/idler.pbc agents/harvester.pbc --energy 30 --board-every 10
 }
 
+scripts/get-corpus.sh
+
+echo
 echo "== Tests"
 cargo test --workspace --locked --quiet
+
+echo
+echo "== Public corpus"
+cargo test --locked --quiet -p conformance --test corpus -- --nocapture
 
 echo
 echo "== Demo match"

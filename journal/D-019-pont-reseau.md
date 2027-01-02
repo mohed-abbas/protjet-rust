@@ -66,6 +66,25 @@ dans le dépôt.
 Mesuré sur la même machine : 100 `RAND` prennent 4 088 ms avec `write_frame` tel qu'il est dans `main`, et 1,5 ms avec
 la correction de la PR #6 (D-009).
 
+### Mise à jour du 2027-01-02 : le pont est branché dans le serveur
+
+Jusqu'ici, le serveur fermait la connexion au premier rappel (D-013). L'assistant a branché `RemoteHost` dans
+`crates/exec/src/server.rs`. Ses choix :
+
+- le trait `Link` a une méthode `host()`, qui donne l'hôte d'une exécution sur ce transport. Un autre transport (la forme
+  texte `--in`/`--out`, facultative) fournira le sien sans changer la machine d'états ;
+- `HostError` se convertit en `Stop` à un seul endroit, avec `error_code()`. Le `?` de Rust fait la conversion : on ne
+  peut plus oublier le code, la crainte de la section 5 ;
+- un client muet pendant **5 minutes** est considéré comme parti, et sa connexion est fermée sans `ERROR` (K.8). La spec
+  ne donne pas de durée. Trop court, le délai couperait une personne qui répond à la main ; sans délai, un client
+  débranché garderait son fil pour toujours. Il vaut pour toute la connexion, donc aussi entre deux `EXEC` ;
+- le serveur utilise `thread::Builder::spawn`, qui renvoie une erreur si le système refuse un fil. `thread::spawn`
+  paniquerait (invariant 5).
+
+Vérifié : `demo-exec.py --mode tcp` donne 65 cas conformes sur 65 (56 avant), et la CI le lance maintenant. Mauvaise
+réplique, JSON invalide, trame trop longue, coupure et 200 clients partis pendant un rappel : le serveur répond comme
+K.8 le dit et continue. Trois erreurs mises exprès dans le branchement sont trouvées par les tests.
+
 ## 4. Ce que nous avons décidé, et pourquoi
 
 > *Brouillon proposé par l'assistant — à relire et reformuler par l'équipe avant de passer en « adoptée ».*

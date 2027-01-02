@@ -36,4 +36,6 @@ cargo run -p palestre -- exec --listen 127.0.0.1:9000
 cargo test -p conformance -- --nocapture
 # Other cases, or a single one:
 PALESTRE_CORPUS=path/to/cases cargo test -p conformance -- --nocapture
+# The same corpus through the server, with the script of the subject (Python 3.11 or later):
+python3 palestre-spec/scripts/demo-exec.py --mode tcp check palestre-spec/corpus
 ```

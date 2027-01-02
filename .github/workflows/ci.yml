@@ -19,3 +19,7 @@ jobs:
         run: scripts/get-corpus.sh
       - name: Test
         run: cargo test --workspace
+      - name: Replay the corpus through the server
+        run: |
+          cargo build -p palestre
+          python3 palestre-spec/scripts/demo-exec.py --mode tcp check palestre-spec/corpus

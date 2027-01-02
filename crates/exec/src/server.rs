@@ -3,12 +3,14 @@
 use std::io::{self, BufReader, BufWriter, Read, Write};
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::thread;
+use std::time::Duration;
 
 use sha2::{Digest, Sha256};
-use vm::{Action, Host, MEMORY_CELLS, Memory, SenseAnswer};
+use vm::{Host, MEMORY_CELLS, Memory};
 
 use crate::frame::{MAX_CLIENT_LEN, read_frame, write_frame};
 use crate::message::{ErrorCode, ErrorMessage, Exec, ExecResult, Message, Ready, Session};
+use crate::remote_host::{HostError, RemoteHost};
 use crate::session::{SESSIONS_MAX, Sessions};
 
 /// La seule version du protocole gérée (K.3).
@@ -16,6 +18,10 @@ pub const PROTO: i64 = 1;
 
 /// Le nom de la spécification, annoncé dans `READY`.
 pub const SPEC_NAME: &str = "PBC1";
+
+/// Un client muet pendant ce temps est considéré comme parti : sa connexion est fermée
+/// sans `ERROR` (K.8, D-019).
+const SILENCE_MAX: Duration = Duration::from_secs(300);
 
 /// Pourquoi une connexion s'arrête.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -26,12 +32,24 @@ pub enum Stop {
     Silently,
 }
 
+/// Un rappel sans réponse utilisable arrête la connexion, sans `RESULT` (K.6, D-019).
+impl From<HostError> for Stop {
+    fn from(failure: HostError) -> Self {
+        match failure.error_code() {
+            Some(code) => refuse(code, failure.to_string()),
+            None => Self::Silently,
+        }
+    }
+}
+
 /// Le transport d'une connexion, vu du serveur.
 pub trait Link {
     /// Reçoit le prochain message du client.
     fn receive(&mut self) -> Result<Message, Stop>;
     /// Envoie un message au client.
     fn send(&mut self, message: &Message) -> Result<(), Stop>;
+    /// L'hôte d'une exécution : il pose les rappels au client, sur ce transport (K.6).
+    fn host(&mut self) -> impl Host<Error = HostError>;
 }
 
 /// Un transport en trames binaires (K.2), par exemple une socket TCP.
@@ -64,6 +82,10 @@ impl<R: Read, W: Write> Link for BinaryLink<R, W> {
         let frame = message.to_frame().map_err(|_| Stop::Silently)?;
         write_frame(&mut self.writer, frame.kind, &frame.payload).map_err(|_| Stop::Silently)
     }
+
+    fn host(&mut self) -> impl Host<Error = HostError> {
+        RemoteHost::new(&mut self.reader, &mut self.writer)
+    }
 }
 
 /// Écoute sur `address` et sert les connexions, sans fin (D-013).
@@ -77,18 +99,20 @@ pub fn listen(address: &str) -> io::Result<()> {
 pub fn serve_all(listener: &TcpListener) {
     // Une connexion refusée par le système n'arrête pas le serveur.
     for stream in listener.incoming().flatten() {
-        thread::spawn(move || serve_tcp(stream));
+        // `thread::spawn` paniquerait si le système refusait un fil de plus. Ici, seule
+        // cette connexion est fermée.
+        let _ = thread::Builder::new().spawn(move || serve_tcp(&stream, SILENCE_MAX));
     }
 }
 
-/// Sert une connexion TCP, puis la ferme.
-fn serve_tcp(stream: TcpStream) {
-    let (Ok(reader), Ok(writer)) = (stream.try_clone(), stream.try_clone()) else {
-        return;
-    };
+/// Sert une connexion TCP, puis la ferme. `silence_max` borne chaque attente du client.
+fn serve_tcp(stream: &TcpStream, silence_max: Duration) {
+    // Ces deux réglages n'échouent que pour une durée nulle.
+    let _ = stream.set_read_timeout(Some(silence_max));
+    let _ = stream.set_write_timeout(Some(silence_max));
     serve(&mut BinaryLink::new(
-        BufReader::new(reader),
-        BufWriter::new(writer),
+        BufReader::new(stream),
+        BufWriter::new(stream),
     ));
     // Le client voit la fin de la connexion juste après le dernier message.
     let _ = stream.shutdown(Shutdown::Both);
@@ -118,7 +142,7 @@ fn run(link: &mut impl Link) -> Result<(), Stop> {
     loop {
         let reply = match link.receive()? {
             Message::Submit(bytes) => submit(&bytes, &mut sessions)?,
-            Message::Exec(exec) => execute(exec, &sessions)?,
+            Message::Exec(exec) => execute(exec, &sessions, link)?,
             other => return Err(unexpected(&other)),
         };
         link.send(&reply)?;
@@ -158,8 +182,8 @@ fn submit(bytes: &[u8], sessions: &mut Sessions) -> Result<Message, Stop> {
     Ok(reply)
 }
 
-/// Lance le programme d'un `EXEC` et renvoie `RESULT`.
-fn execute(exec: Exec, sessions: &Sessions) -> Result<Message, Stop> {
+/// Lance le programme d'un `EXEC`, pose ses rappels sur `link`, et renvoie `RESULT`.
+fn execute(exec: Exec, sessions: &Sessions, link: &mut impl Link) -> Result<Message, Stop> {
     let Some(program) = sessions.get(&exec.session) else {
         // K.8 : ce refus ne ferme pas la connexion.
         let reason = format!("session {} inconnue", exec.session);
@@ -176,28 +200,8 @@ fn execute(exec: Exec, sessions: &Sessions) -> Result<Message, Stop> {
             let reason = format!("budget {} hors de 1..=65535", exec.budget);
             refuse(ErrorCode::BadBudget, reason)
         })?;
-    let turn = vm::run_turn(program, &mut mem, budget, &mut NoCallbacks)?;
+    let turn = vm::run_turn(program, &mut mem, budget, &mut link.host())?;
     Ok(Message::Result(ExecResult::from_turn(&mem, turn)))
-}
-
-/// Un hôte sans rappels, en attendant l'hôte distant : un rappel ferme la connexion
-/// sans `RESULT` (K.6).
-struct NoCallbacks;
-
-impl Host for NoCallbacks {
-    type Error = Stop;
-
-    fn sense(&mut self, _k: u8) -> Result<SenseAnswer, Stop> {
-        Err(Stop::Silently)
-    }
-
-    fn act(&mut self, _action: Action, _arg: i64) -> Result<bool, Stop> {
-        Err(Stop::Silently)
-    }
-
-    fn rand(&mut self) -> Result<i64, Stop> {
-        Err(Stop::Silently)
-    }
 }
 
 /// Une erreur de K.8, avec son explication.
@@ -229,43 +233,23 @@ fn sha256_hex(bytes: &[u8]) -> String {
 
 #[cfg(test)]
 mod tests {
-    use std::collections::VecDeque;
     use std::io::Cursor;
 
     use pbc::Instruction as I;
+    use vm::{ActRecord, Action, Fault, SenseAnswer};
 
     use super::*;
-    use crate::frame::{MAX_SERVER_LEN, MessageType};
-    use crate::message::{Open, SessionId};
+    use crate::frame::{FrameError, MAX_SERVER_LEN, MessageType};
+    use crate::message::{Act, Acted, Drew, Open, Sense, SessionId};
 
-    /// Un transport de test : les messages du client à l'avance, et ceux du serveur
-    /// gardés pour la vérification.
-    struct Script {
-        incoming: VecDeque<Message>,
-        sent: Vec<Message>,
-    }
-
-    impl Link for Script {
-        fn receive(&mut self) -> Result<Message, Stop> {
-            // Plus rien à lire : le client a fermé la connexion.
-            self.incoming.pop_front().ok_or(Stop::Silently)
-        }
-
-        fn send(&mut self, message: &Message) -> Result<(), Stop> {
-            self.sent.push(message.clone());
-            Ok(())
-        }
-    }
-
-    /// Sert les messages donnés, et renvoie les réponses et les messages restés sans
-    /// lecture.
+    /// Sert les messages donnés, et renvoie les réponses et le nombre de messages restés
+    /// sans lecture.
     fn run_script(incoming: Vec<Message>) -> (Vec<Message>, usize) {
-        let mut script = Script {
-            incoming: incoming.into(),
-            sent: Vec::new(),
-        };
-        serve(&mut script);
-        (script.sent, script.incoming.len())
+        let input = frames(&incoming);
+        let mut unread = input.as_slice();
+        let mut output = Vec::new();
+        serve(&mut BinaryLink::new(&mut unread, &mut output));
+        (read_all(&output), read_all(unread).len())
     }
 
     /// Les réponses du serveur, après un `OPEN` et son `READY`.
@@ -418,20 +402,15 @@ mod tests {
         let run = exec("1", mem.clone(), 1000);
         let (sent, _) = replies_after_open(vec![Message::Submit(writer()), run.clone(), run]);
 
-        // Le même tour, lancé directement sur la machine.
-        let program = pbc::load(&writer()).unwrap();
-        let mut expected_mem = Memory::try_from(mem.as_slice()).unwrap();
-        let turn = vm::run_turn(&program, &mut expected_mem, 1000, &mut NoCallbacks).unwrap();
-        let expected = Message::Result(ExecResult::from_turn(&expected_mem, turn));
-
-        assert_eq!(sent[1], expected);
-        assert_eq!(sent[2], expected, "un EXEC ne détruit pas la session");
+        assert_eq!(sent[1], sent[2], "un EXEC ne détruit pas la session");
         let Message::Result(result) = &sent[1] else {
             panic!("RESULT attendu");
         };
         assert_eq!((result.mem[0], result.mem[3]), (-5, 42));
         assert_eq!(result.trace, [7]);
         assert_eq!(result.fault, None);
+        // 2 PUSHI16 à 1, STORE à 4, TRACE à 1 (B.3).
+        assert_eq!(result.gas_used, 7);
     }
 
     #[test]
@@ -478,16 +457,108 @@ mod tests {
         }
     }
 
+    /// Un programme qui pose les trois rappels, et trace les deux valeurs reçues.
+    fn asker() -> Vec<u8> {
+        pbc_file(&[
+            I::Sense(7),
+            I::Trace,
+            I::Rand,
+            I::Trace,
+            I::PushI16(-3),
+            I::Act(3),
+            I::Halt,
+        ])
+    }
+
     #[test]
-    fn a_callback_closes_the_connection_for_now() {
-        let sensing = pbc_file(&[I::Sense(0), I::Halt]);
+    fn callbacks_go_to_the_client_and_the_connection_stays_open() {
+        let run = exec("1", vec![0; 256], 1000);
+        let answers = [
+            Message::Sensed(SenseAnswer::Value(-1)),
+            Message::Drew(Drew { value: 42 }),
+            Message::Acted(Acted { ok: false }),
+        ];
+        let mut messages = vec![Message::Submit(asker())];
+        for _ in 0..2 {
+            messages.push(run.clone());
+            messages.extend(answers.clone());
+        }
+        let (sent, left) = replies_after_open(messages);
+
+        let (action, arg) = (Action::Eat, -3);
+        let callbacks = [
+            Message::Sense(Sense { k: 7 }),
+            Message::Rand,
+            Message::Act(Act { action, arg }),
+        ];
+        assert_eq!(sent.len(), 9);
+        assert_eq!(sent[1..4], callbacks);
+        let Message::Result(result) = &sent[4] else {
+            panic!("RESULT attendu : {sent:?}");
+        };
+        assert_eq!(result.trace, [-1, 42]);
+        let ok = false;
+        assert_eq!(result.act, Some(ActRecord { action, arg, ok }));
+        assert_eq!(sent[5..], sent[1..5], "mêmes réponses, même suite (K.5)");
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn a_sensor_the_client_refuses_is_a_fault_in_the_result() {
         let (sent, left) = replies_after_open(vec![
-            Message::Submit(sensing),
-            exec("1", vec![0; 256], 100),
-            exec("1", vec![0; 256], 100),
+            Message::Submit(asker()),
+            exec("1", vec![0; 256], 1000),
+            Message::Sensed(SenseAnswer::Fault(Fault::BadSensor)),
+            Message::Submit(writer()),
         ]);
-        assert_eq!(sent.len(), 1, "ni RESULT ni ERROR : {sent:?}");
-        assert_eq!(left, 1);
+        assert!(
+            matches!(&sent[2], Message::Result(result) if result.fault == Some(Fault::BadSensor))
+        );
+        assert!(matches!(sent[3], Message::Session(_)));
+        assert_eq!(left, 0);
+    }
+
+    #[test]
+    fn executing_accepts_only_the_answer_of_the_callback() {
+        let run = exec("1", vec![0; 256], 1000);
+        for wrong in [
+            Message::Acted(Acted { ok: true }),
+            Message::Submit(writer()),
+            run.clone(),
+            open(PROTO),
+        ] {
+            let (sent, left) = replies_after_open(vec![
+                Message::Submit(asker()),
+                run.clone(),
+                wrong.clone(),
+                run.clone(),
+            ]);
+            // SESSION, SENSE, puis un seul ERROR et jamais de RESULT.
+            assert_eq!(sent.len(), 3, "{wrong:?}");
+            assert_eq!(code(&sent[2]), Some(ErrorCode::UnexpectedMessage));
+            assert_eq!(left, 1, "{wrong:?} ferme la connexion");
+        }
+    }
+
+    #[test]
+    fn an_invalid_answer_is_a_bad_frame_and_a_missing_one_closes_silently() {
+        let start = frames(&[
+            open(PROTO),
+            Message::Submit(asker()),
+            exec("1", vec![0; 256], 1000),
+        ]);
+        let mut invalid = start.clone();
+        // K.3 : une faute de chargement n'est pas une réponse à `SENSE`.
+        let payload = br#"{"fault":"BadHeader"}"#;
+        write_frame(&mut invalid, MessageType::Sensed, payload).unwrap();
+        let sent = serve_bytes(invalid);
+        assert_eq!(sent.len(), 4);
+        assert_eq!(code(&sent[3]), Some(ErrorCode::BadFrame));
+
+        // Le client part pendant le rappel.
+        let sent = serve_bytes(start);
+        assert_eq!(sent.len(), 3, "ni RESULT ni ERROR : {sent:?}");
+        assert_eq!(sent[2], Message::Sense(Sense { k: 7 }));
     }
 
     #[test]
@@ -598,5 +669,29 @@ mod tests {
             talk(&mut first, &[Message::Submit(writer())])[0],
             Message::Session(_)
         ));
+    }
+
+    #[test]
+    fn a_silent_client_is_closed_without_error() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let mut client = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        // Pour qu'une erreur fasse échouer le test au lieu de le bloquer.
+        client
+            .set_read_timeout(Some(Duration::from_secs(10)))
+            .unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let server = thread::spawn(move || serve_tcp(&server, Duration::from_millis(50)));
+
+        let start = [
+            open(PROTO),
+            Message::Submit(asker()),
+            exec("1", vec![0; 256], 1000),
+        ];
+        let sent = talk(&mut client, &start);
+        assert_eq!(sent[2], Message::Sense(Sense { k: 7 }));
+        // Le client ne répond pas, et garde la connexion ouverte.
+        let end = read_frame(&mut client, MAX_SERVER_LEN);
+        assert!(matches!(end, Err(FrameError::Closed)), "{end:?}");
+        server.join().unwrap();
     }
 }
